@@ -103,13 +103,27 @@ async function downloadMedia(mediaUrl: string, filename?: string) {
   if (buffer.byteLength === 0) {
     throw new WechatApiError("Downloaded media was empty.", { mediaUrl });
   }
-  if (buffer.byteLength > 2 * 1024 * 1024) {
-    throw new WechatApiError("Downloaded media exceeds 2MB relay limit.", {
+  if (buffer.byteLength > 10 * 1024 * 1024) {
+    throw new WechatApiError("Downloaded media exceeds 10MB relay limit.", {
       mediaUrl,
       byteLength: buffer.byteLength,
     });
   }
 
+  return { buffer, contentType, filename: safeName };
+}
+
+function mediaFromBase64(input: RelayUploadRequest) {
+  const buffer = Buffer.from(input.mediaBase64 ?? "", "base64");
+  if (buffer.byteLength === 0) {
+    throw new WechatApiError("mediaBase64 decoded to zero bytes.", {});
+  }
+  const sourceName = input.filename ?? "media";
+  const contentType = input.contentType ?? "application/octet-stream";
+  const extension = extname(sourceName) || extensionFromContentType(contentType) || ".bin";
+  const safeName = `${sourceName.replace(/[^a-zA-Z0-9._-]/g, "_") || "media"}${
+    extname(sourceName) ? "" : extension
+  }`;
   return { buffer, contentType, filename: safeName };
 }
 
@@ -228,7 +242,14 @@ async function handleUpload(input: RelayUploadRequest) {
     );
   }
 
-  const media = await downloadMedia(input.mediaUrl, input.filename);
+  const media = input.mediaBase64
+    ? mediaFromBase64(input)
+    : input.mediaUrl
+      ? await downloadMedia(input.mediaUrl, input.filename)
+      : undefined;
+  if (!media) {
+    throw new WechatApiError("upload requires mediaBase64 or mediaUrl.", {}, 400);
+  }
 
   if (input.kind === "article_image") {
     const data = await postWechatMultipart({

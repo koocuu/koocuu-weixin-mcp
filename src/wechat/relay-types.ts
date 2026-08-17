@@ -11,7 +11,15 @@ export type RelayHttpRequest = {
 export type RelayUploadRequest = {
   op: "upload";
   kind: "article_image" | "permanent";
-  mediaUrl: string;
+  /** Remote URL to download on the relay. Used for large media (video/voice). */
+  mediaUrl?: string;
+  /**
+   * Base64 media bytes prepared on the MCP entry (Vercel). Preferred for
+   * images: the entry downloads/transcodes them, so the relay (mainland
+   * egress) never has to reach the original image host.
+   */
+  mediaBase64?: string;
+  contentType?: string;
   /** Access token from MCP entry (Vercel); required so SCF need not use local AppSecret. */
   accessToken: string;
   filename?: string;

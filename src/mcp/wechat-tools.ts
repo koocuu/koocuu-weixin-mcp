@@ -17,9 +17,15 @@ import {
 import { createWechatClient, type DraftArticle } from "@/src/wechat/client";
 
 const articleFields = {
-  title: z.string().min(1),
+  title: z
+    .string()
+    .min(1)
+    .max(64, "WeChat article titles are limited to 64 characters."),
   author: z.string().optional(),
-  digest: z.string().max(120).optional(),
+  digest: z
+    .string()
+    .max(120, "WeChat digests are limited to 120 characters.")
+    .optional(),
   contentMarkdown: z.string().optional(),
   contentHtml: z.string().optional(),
   thumbMediaId: z.string().min(1),
@@ -44,7 +50,10 @@ type ArticleInput = {
   onlyFansCanComment?: boolean;
 };
 
-function toDraftArticle(input: ArticleInput): DraftArticle {
+function toDraftArticle(input: ArticleInput): {
+  article: DraftArticle;
+  warnings: string[];
+} {
   if (!input.contentMarkdown && !input.contentHtml) {
     throw new Error("Provide contentMarkdown or contentHtml.");
   }
@@ -58,14 +67,17 @@ function toDraftArticle(input: ArticleInput): DraftArticle {
   });
 
   return {
-    title: input.title,
-    thumb_media_id: input.thumbMediaId,
-    author: input.author,
-    digest: input.digest,
-    content: rendered.html,
-    content_source_url: input.contentSourceUrl,
-    need_open_comment: input.needOpenComment ? 1 : 0,
-    only_fans_can_comment: input.onlyFansCanComment ? 1 : 0,
+    article: {
+      title: input.title,
+      thumb_media_id: input.thumbMediaId,
+      author: input.author,
+      digest: input.digest,
+      content: rendered.html,
+      content_source_url: input.contentSourceUrl,
+      need_open_comment: input.needOpenComment ? 1 : 0,
+      only_fans_can_comment: input.onlyFansCanComment ? 1 : 0,
+    },
+    warnings: rendered.warnings,
   };
 }
 
@@ -93,7 +105,7 @@ export function registerWechatTools(server: McpServer) {
     {
       title: "Create article draft",
       description:
-        "Create a WeChat Official Account draft from Markdown or HTML. It never publishes or mass-sends.",
+        "Create a WeChat Official Account draft from Markdown or HTML. It never publishes or mass-sends. Important: WeChat strips external images and external links from article content — upload every image with wechat_upload_inline_image_from_url first and use the returned mmbiz URL in the content. Check renderWarnings in the response and fix issues before publishing.",
       inputSchema: {
         ...articleFields,
         dryRun: z.boolean().default(false),
@@ -105,11 +117,13 @@ export function registerWechatTools(server: McpServer) {
       },
     },
     toolHandler(async (input: ArticleInput & { dryRun?: boolean }) => {
-      const article = toDraftArticle(input);
+      const { article, warnings } = toDraftArticle(input);
+      const renderWarnings = warnings.length > 0 ? warnings : undefined;
       if (input.dryRun) {
         return {
           dryRun: true,
           message: "No draft was created.",
+          renderWarnings,
           article,
         };
       }
@@ -117,6 +131,7 @@ export function registerWechatTools(server: McpServer) {
       const result = await createWechatClient().addDraft([article]);
       return {
         ...result,
+        renderWarnings,
         message:
           "Draft created. Review and publish manually in the WeChat Official Account backend.",
       };
@@ -151,17 +166,26 @@ export function registerWechatTools(server: McpServer) {
           dryRun?: boolean;
         },
       ) => {
+        const { article, warnings } = toDraftArticle(input);
+        const renderWarnings = warnings.length > 0 ? warnings : undefined;
         const payload = {
           mediaId: input.mediaId,
           index: input.index ?? 0,
-          article: toDraftArticle(input),
+          article,
         };
 
         if (!shouldExecuteRiskyAction(input)) {
-          return riskyDryRunResult("wechat_update_draft_article", payload);
+          return riskyDryRunResult("wechat_update_draft_article", {
+            ...payload,
+            renderWarnings,
+          });
         }
 
-        return createWechatClient().updateDraft(payload);
+        const result = await createWechatClient().updateDraft(payload);
+        return {
+          ...(result as Record<string, unknown>),
+          renderWarnings,
+        };
       },
     ),
   );
@@ -355,7 +379,7 @@ export function registerWechatTools(server: McpServer) {
     {
       title: "Upload inline article image",
       description:
-        "Download an image URL and upload it to WeChat for use inside article HTML. Uses the wechat-api SDK uploadImage method.",
+        "Download an image URL and upload it to WeChat for use inside article HTML. Unsupported formats (webp/avif/...) are converted to jpeg and oversized images are compressed automatically to satisfy WeChat's jpg/png <=1MB rule. Replace the original URL in the article content with the returned WeChat URL.",
       inputSchema: {
         imageUrl: z.string().url(),
         filename: z.string().optional(),
@@ -384,7 +408,7 @@ export function registerWechatTools(server: McpServer) {
     {
       title: "Upload permanent image",
       description:
-        "Download an image URL and upload it as a permanent WeChat material. Use the returned media_id as draft thumbMediaId.",
+        "Download an image URL and upload it as a permanent WeChat material (e.g. an article cover). Unsupported formats are converted to jpeg and oversized images are compressed automatically. Use the returned media_id as draft thumbMediaId.",
       inputSchema: {
         mediaUrl: z.string().url(),
         filename: z.string().optional(),

@@ -39,7 +39,7 @@ export function createMcpServer() {
     {
       title: "WeChat article workflow",
       description:
-        "Guide an AI client through writing, formatting, image upload, draft creation, review, and optional publishing.",
+        "Full SOP for writing/publishing a WeChat article: render check, cover and inline image upload, draft creation, read-back verification, and confirmed publishing.",
       argsSchema: {
         topic: z.string().min(1),
         audience: z.string().optional(),
@@ -53,14 +53,34 @@ export function createMcpServer() {
           content: {
             type: "text",
             text: [
-              `请围绕“${topic}”写一篇微信公众号文章。`,
+              `请围绕“${topic}”完成一篇微信公众号文章并走完发布流程。`,
               audience ? `目标读者：${audience}。` : undefined,
-              "流程：先生成大纲、标题、摘要和正文；调用 wechat_render_article_html 排版；如需图片，先上传正文图或封面图；然后创建草稿并读取草稿做最终检查。",
+              "",
+              "严格按以下 SOP 执行，不要跳步：",
+              "",
+              "【硬性约束】",
+              "- 标题 ≤64 字；摘要 digest ≤120 字。",
+              "- 正文图片必须是微信域名（mmbiz.qpic.cn），外部图片会被微信删除。",
+              "- 正文外链会被微信删除（仅 mp.weixin.qq.com 保留），重要引用改为文末纯文本列表。",
+              "- Markdown 支持：#～#### 标题、有序/无序列表、表格、引用、代码块、分隔线。",
+              "",
+              "【流程】",
+              "1. 写作：生成大纲、标题、摘要和 Markdown 正文。",
+              "2. 干跑检查：调用 wechat_create_article_draft（dryRun: true，thumbMediaId 先填 placeholder），检查返回的 renderWarnings，有外图/外链警告先处理。",
+              "3. 传封面：调用 wechat_upload_permanent_image_from_url，记下 media_id 作为 thumbMediaId。下载失败说明图片 URL 过期或防盗链，换图重试，最多 2 次，仍失败就停下来要图。返回中的 imageProcessing 字段表示服务端已自动转码/压缩，属正常。",
+              "4. 传正文图：每张外部图片调用 wechat_upload_inline_image_from_url，用返回的微信 URL 替换正文里的原始 URL，全部替换完才继续。",
+              "5. 建草稿：调用 wechat_create_article_draft（dryRun: false），记下 media_id；如仍有 renderWarnings，向用户如实汇报。",
+              "6. 回读校验：调用 wechat_get_draft 确认标题、正文、图片域名无误。",
+              "7. 汇报并等待用户确认（必须停在这里）：报告标题、摘要、草稿 media_id 和警告。",
               publish
-                ? "如果部署环境已开启发布能力，并且内容检查通过，可以调用 wechat_publish_draft；发布调用必须显式传 confirm: true 和 dryRun: false。"
-                : "默认只创建草稿，不要发布或群发。",
+                ? "8. 用户确认后发布：调用 wechat_publish_draft（confirm: true，dryRun: false），再用 wechat_get_publish_status 轮询直到成功或失败。若提示发布能力未开启，需在部署环境设置 WECHAT_ENABLE_PUBLISH=true，或让用户在公众号后台手动发布。"
+                : "8. 默认只创建草稿，不要发布或群发；用户明确说“发布”后才可调用发布工具（confirm: true，dryRun: false）。",
+              "",
+              "【错误处理】",
+              "- 工具错误 JSON 里有微信 errcode/errmsg，先读懂再行动；同一失败最多重试 2 次。",
+              "- 40164 invalid ip：微信白名单缺 129.204.3.249，报告用户，不要自行重试。",
             ]
-              .filter(Boolean)
+              .filter((line) => line !== undefined)
               .join("\n"),
           },
         },

@@ -70,7 +70,12 @@ function collectWarnings(html: string) {
   }
   if (/src=["']https?:\/\//i.test(html) && !/mmbiz\.qpic\.cn/i.test(html)) {
     warnings.push(
-      "Content contains external image URLs. Upload inline images to WeChat first for reliable drafts.",
+      "Content contains external image URLs. WeChat strips non-mmbiz.qpic.cn images from drafts. Upload each image with wechat_upload_inline_image_from_url first and replace the src with the returned WeChat URL.",
+    );
+  }
+  if (/<a\s[^>]*href=["']https?:\/\/(?!mp\.weixin\.qq\.com)/i.test(html)) {
+    warnings.push(
+      "Content contains links to external domains. WeChat removes such links from published articles (only mp.weixin.qq.com links survive). Consider plain-text references or an end-of-article link list.",
     );
   }
   return warnings;
@@ -109,7 +114,9 @@ function renderMarkdown(markdown: string, style: ArticleStyle) {
   const blocks: string[] = [];
   let paragraph: string[] = [];
   let list: string[] = [];
+  let listTag: "ul" | "ol" = "ul";
   let quote: string[] = [];
+  let table: string[][] = [];
   let code: string[] | undefined;
 
   const flushParagraph = () => {
@@ -125,9 +132,9 @@ function renderMarkdown(markdown: string, style: ArticleStyle) {
   const flushList = () => {
     if (list.length === 0) return;
     blocks.push(
-      `<ul style="margin:0 0 18px;padding-left:1.2em;color:${preset.text};font-size:16px;line-height:1.8;">${list
+      `<${listTag} style="margin:0 0 18px;padding-left:1.4em;color:${preset.text};font-size:16px;line-height:1.8;">${list
         .map((item) => `<li style="margin:4px 0;">${inlineMarkdown(item)}</li>`)
-        .join("")}</ul>`,
+        .join("")}</${listTag}>`,
     );
     list = [];
   };
@@ -142,10 +149,46 @@ function renderMarkdown(markdown: string, style: ArticleStyle) {
     quote = [];
   };
 
+  const isSeparatorRow = (cells: string[]) =>
+    cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell.trim()));
+
+  const flushTable = () => {
+    if (table.length === 0) return;
+    let rows = table;
+    let header: string[] | undefined;
+    if (rows.length >= 2 && isSeparatorRow(rows[1])) {
+      header = rows[0];
+      rows = rows.slice(2);
+    }
+    const cellStyle =
+      "border:1px solid #e5e7eb;padding:8px 10px;text-align:left;vertical-align:top;";
+    const headerHtml = header
+      ? `<tr>${header
+          .map(
+            (cell) =>
+              `<th style="${cellStyle}background:#f6f8fb;font-weight:700;">${inlineMarkdown(cell)}</th>`,
+          )
+          .join("")}</tr>`
+      : "";
+    const bodyHtml = rows
+      .map(
+        (cells) =>
+          `<tr>${cells
+            .map((cell) => `<td style="${cellStyle}">${inlineMarkdown(cell)}</td>`)
+            .join("")}</tr>`,
+      )
+      .join("");
+    blocks.push(
+      `<section style="overflow-x:auto;margin:0 0 18px;"><table style="border-collapse:collapse;width:100%;font-size:14px;line-height:1.6;color:${preset.text};">${headerHtml}${bodyHtml}</table></section>`,
+    );
+    table = [];
+  };
+
   const flushFlow = () => {
     flushParagraph();
     flushList();
     flushQuote();
+    flushTable();
   };
 
   for (const rawLine of lines) {
@@ -172,11 +215,27 @@ function renderMarkdown(markdown: string, style: ArticleStyle) {
       flushFlow();
       continue;
     }
-    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+    const tableRow = /^\|(.*)\|\s*$/.exec(line.trim());
+    if (tableRow) {
+      flushParagraph();
+      flushList();
+      flushQuote();
+      table.push(tableRow[1].split("|").map((cell) => cell.trim()));
+      continue;
+    }
+    flushTable();
+    if (/^(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line.trim())) {
+      flushFlow();
+      blocks.push(
+        '<hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;" />',
+      );
+      continue;
+    }
+    const heading = /^(#{1,4})\s+(.+)$/.exec(line);
     if (heading) {
       flushFlow();
       const level = heading[1].length;
-      const size = level === 1 ? 22 : level === 2 ? 19 : 17;
+      const size = [22, 19, 17, 16][level - 1];
       const tag = `h${Math.min(level + 1, 4)}`;
       blocks.push(
         `<${tag} style="margin:24px 0 12px;color:${preset.text};font-size:${size}px;line-height:1.4;font-weight:700;">${inlineMarkdown(
@@ -186,10 +245,15 @@ function renderMarkdown(markdown: string, style: ArticleStyle) {
       continue;
     }
     const unordered = /^[-*]\s+(.+)$/.exec(line);
-    const ordered = /^\d+\.\s+(.+)$/.exec(line);
+    const ordered = /^\d+[.)]\s+(.+)$/.exec(line);
     if (unordered || ordered) {
       flushParagraph();
       flushQuote();
+      const nextTag = unordered ? "ul" : "ol";
+      if (list.length > 0 && listTag !== nextTag) {
+        flushList();
+      }
+      listTag = nextTag;
       list.push((unordered ?? ordered)?.[1] ?? "");
       continue;
     }

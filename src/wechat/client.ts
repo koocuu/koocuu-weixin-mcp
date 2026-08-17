@@ -8,6 +8,10 @@ import WechatAPI from "wechat-api";
 import { getWechatApiConfig } from "@/src/config/env";
 import { WechatApiError } from "@/src/wechat/errors";
 import {
+  fetchAndPrepareImage,
+  type PreparedImage,
+} from "@/src/wechat/media";
+import {
   isWechatRelayEnabled,
   relayHttp,
   relayUpload,
@@ -44,6 +48,14 @@ function assertWechatOk(data: unknown, status: number) {
   ) {
     throw new WechatApiError("WeChat API returned an error.", data, status);
   }
+}
+
+function withImageNotes(data: unknown, notes: string[]) {
+  if (notes.length === 0) return data;
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    return { ...(data as Record<string, unknown>), imageProcessing: notes };
+  }
+  return { result: data, imageProcessing: notes };
 }
 
 function inferFilename(url: string) {
@@ -394,18 +406,30 @@ export class WechatClient {
   }
 
   async uploadArticleImageFromUrl(input: { imageUrl: string; filename?: string }) {
+    // Download + transcode on the entry server (global egress, sharp available)
+    // so WeChat always receives an acceptable jpg/png under 1MB.
+    const prepared = await fetchAndPrepareImage({
+      mediaUrl: input.imageUrl,
+      filename: input.filename,
+      kind: "article_image",
+    });
+
     if (this.useRelay) {
       const accessToken = await this.latestAccessToken();
-      return relayUpload({
+      const data = await relayUpload({
         kind: "article_image",
-        mediaUrl: input.imageUrl,
-        filename: input.filename,
+        mediaBase64: prepared.buffer.toString("base64"),
+        contentType: prepared.contentType,
+        filename: prepared.filename,
         accessToken,
       });
+      return withImageNotes(data, prepared.notes);
     }
-    return this.withDownloadedFile(input.imageUrl, input.filename, (filepath) =>
+
+    const data = await this.withPreparedFile(prepared, (filepath) =>
       toPromise((callback) => this.sdk.uploadImage(filepath, callback)),
     );
+    return withImageNotes(data, prepared.notes);
   }
 
   async uploadPermanentMaterialFromUrl(input: {
@@ -415,6 +439,34 @@ export class WechatClient {
     videoTitle?: string;
     videoIntroduction?: string;
   }) {
+    if (input.type === "image" || input.type === "thumb") {
+      const prepared = await fetchAndPrepareImage({
+        mediaUrl: input.mediaUrl,
+        filename: input.filename,
+        kind: input.type === "thumb" ? "thumb" : "permanent_image",
+      });
+
+      if (this.useRelay) {
+        const accessToken = await this.latestAccessToken();
+        const data = await relayUpload({
+          kind: "permanent",
+          mediaBase64: prepared.buffer.toString("base64"),
+          contentType: prepared.contentType,
+          filename: prepared.filename,
+          type: input.type,
+          accessToken,
+        });
+        return withImageNotes(data, prepared.notes);
+      }
+
+      const data = await this.withPreparedFile(prepared, (filepath) =>
+        input.type === "thumb"
+          ? toPromise((callback) => this.sdk.uploadThumbMaterial(filepath, callback))
+          : toPromise((callback) => this.sdk.uploadImageMaterial(filepath, callback)),
+      );
+      return withImageNotes(data, prepared.notes);
+    }
+
     if (this.useRelay) {
       const accessToken = await this.latestAccessToken();
       return relayUpload({
@@ -442,15 +494,7 @@ export class WechatClient {
         );
       }
 
-      if (input.type === "thumb") {
-        return toPromise((callback) => this.sdk.uploadThumbMaterial(filepath, callback));
-      }
-
-      if (input.type === "voice") {
-        return toPromise((callback) => this.sdk.uploadVoiceMaterial(filepath, callback));
-      }
-
-      return toPromise((callback) => this.sdk.uploadImageMaterial(filepath, callback));
+      return toPromise((callback) => this.sdk.uploadVoiceMaterial(filepath, callback));
     });
   }
 
@@ -498,6 +542,21 @@ export class WechatClient {
     }
 
     return data;
+  }
+
+  private async withPreparedFile<T>(
+    prepared: PreparedImage,
+    upload: (filepath: string) => Promise<T>,
+  ) {
+    const dir = join(tmpdir(), "koocuu-weixin-mcp");
+    const filepath = join(dir, `${randomUUID()}-${prepared.filename}`);
+    await mkdir(dir, { recursive: true });
+    await writeFile(filepath, prepared.buffer);
+    try {
+      return await upload(filepath);
+    } finally {
+      await unlink(filepath).catch(() => undefined);
+    }
   }
 
   private async withDownloadedFile<T>(
