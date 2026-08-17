@@ -1,0 +1,17 @@
+HTTP/1.1 500 Internal Server Error
+Accept-Ranges: bytes
+Access-Control-Allow-Origin: *
+Age: 1641
+Cache-Control: public, max-age=0, must-revalidate
+Content-Disposition: inline; filename="500"
+Content-Length: 9078
+Content-Type: text/html; charset=utf-8
+Date: Mon, 17 Aug 2026 09:14:22 GMT
+Etag: "f947e23ad1b443384fda6e5571d9b22c"
+Last-Modified: Mon, 17 Aug 2026 08:47:00 GMT
+Server: Vercel
+Strict-Transport-Security: max-age=63072000
+X-Matched-Path: /500
+X-Vercel-Cache: MISS
+X-Vercel-Id: sin1::mc6d6-1786958061970-54b44dc195bb
+

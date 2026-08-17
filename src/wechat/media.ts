@@ -1,6 +1,27 @@
-import sharp, { type Metadata } from "sharp";
+import type SharpNamespace from "sharp";
+import type { Metadata } from "sharp";
 
 import { WechatApiError } from "@/src/wechat/errors";
+
+type SharpFn = typeof SharpNamespace;
+
+let cachedSharp: SharpFn | undefined;
+
+// Lazy-load sharp so a broken native install only fails the image tools
+// instead of crashing the whole MCP route at module-import time.
+async function loadSharp(): Promise<SharpFn> {
+  if (cachedSharp) return cachedSharp;
+  try {
+    const mod = (await import("sharp")) as unknown as { default?: SharpFn };
+    cachedSharp = (mod.default ?? (mod as unknown)) as SharpFn;
+    return cachedSharp;
+  } catch (error) {
+    throw new WechatApiError(
+      "Image processing library (sharp) failed to load in this deployment. Image upload/transcoding is unavailable until the deployment is fixed.",
+      { cause: error instanceof Error ? error.message : String(error) },
+    );
+  }
+}
 
 export type ImageKind = "article_image" | "permanent_image" | "thumb";
 
@@ -133,6 +154,7 @@ export async function prepareImageForWechat(input: {
 }): Promise<PreparedImage> {
   const policy = policies[input.kind];
   const notes: string[] = [];
+  const sharp = await loadSharp();
 
   let meta: Metadata;
   try {
