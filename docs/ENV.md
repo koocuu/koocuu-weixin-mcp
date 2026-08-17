@@ -26,6 +26,7 @@
 | `WECHAT_TOKEN` | 必须 | 回调验签 |
 | `WECHAT_MESSAGE_MODE` | 建议 | `plain` |
 | `WECHAT_ENABLE_PUBLISH` | 建议 | `false` |
+| `WECHAT_FOOTER_IMAGE_URL` | 可选 | 文末固定关注卡片图（mmbiz.qpic.cn URL），配置后建草稿自动追加 |
 | `WECHAT_RELAY_URL` | 必须 | `https://1302249545-lgmt20iu8p.ap-guangzhou.tencentscf.com` |
 | `WECHAT_RELAY_SECRET` | 必须 | **建议 = MCP_BEARER_TOKEN** |
 | `UPSTASH_REDIS_REST_*` | 可选 | 不填也能用 |

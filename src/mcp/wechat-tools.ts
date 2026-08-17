@@ -2,7 +2,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { renderWechatArticle } from "@/src/article/format";
-import { isWechatPublishingEnabled } from "@/src/config/env";
+import {
+  getWechatFooterImageUrl,
+  isWechatPublishingEnabled,
+} from "@/src/config/env";
 import { toolHandler } from "@/src/mcp/result";
 import { getOutboundIp } from "@/src/network/outbound-ip";
 import {
@@ -53,32 +56,36 @@ type ArticleInput = {
 function toDraftArticle(input: ArticleInput): {
   article: DraftArticle;
   warnings: string[];
+  footerAppended: boolean;
 } {
   if (!input.contentMarkdown && !input.contentHtml) {
     throw new Error("Provide contentMarkdown or contentHtml.");
   }
 
+  const footerImageUrl = getWechatFooterImageUrl();
   const rendered = renderWechatArticle({
     title: input.title,
     markdown: input.contentMarkdown,
     html: input.contentHtml,
     style: input.style,
     includeTitleInContent: input.includeTitleInContent,
+    footerImageUrl,
   });
 
-  return {
-    article: {
-      title: input.title,
-      thumb_media_id: input.thumbMediaId,
-      author: input.author,
-      digest: input.digest,
-      content: rendered.html,
-      content_source_url: input.contentSourceUrl,
-      need_open_comment: input.needOpenComment ? 1 : 0,
-      only_fans_can_comment: input.onlyFansCanComment ? 1 : 0,
-    },
-    warnings: rendered.warnings,
-  };
+    return {
+      article: {
+        title: input.title,
+        thumb_media_id: input.thumbMediaId,
+        author: input.author,
+        digest: input.digest,
+        content: rendered.html,
+        content_source_url: input.contentSourceUrl,
+        need_open_comment: input.needOpenComment ? 1 : 0,
+        only_fans_can_comment: input.onlyFansCanComment ? 1 : 0,
+      },
+      warnings: rendered.warnings,
+      footerAppended: Boolean(footerImageUrl),
+    };
 }
 
 export function registerWechatTools(server: McpServer) {
@@ -117,13 +124,17 @@ export function registerWechatTools(server: McpServer) {
       },
     },
     toolHandler(async (input: ArticleInput & { dryRun?: boolean }) => {
-      const { article, warnings } = toDraftArticle(input);
+      const { article, warnings, footerAppended } = toDraftArticle(input);
       const renderWarnings = warnings.length > 0 ? warnings : undefined;
+      const footerNote = footerAppended
+        ? "A configured follow-card image was appended to the article body automatically; do not add your own footer placeholder."
+        : undefined;
       if (input.dryRun) {
         return {
           dryRun: true,
           message: "No draft was created.",
           renderWarnings,
+          footerNote,
           article,
         };
       }
@@ -132,6 +143,7 @@ export function registerWechatTools(server: McpServer) {
       return {
         ...result,
         renderWarnings,
+        footerNote,
         message:
           "Draft created. Review and publish manually in the WeChat Official Account backend.",
       };
@@ -166,12 +178,13 @@ export function registerWechatTools(server: McpServer) {
           dryRun?: boolean;
         },
       ) => {
-        const { article, warnings } = toDraftArticle(input);
+        const { article, warnings, footerAppended } = toDraftArticle(input);
         const renderWarnings = warnings.length > 0 ? warnings : undefined;
         const payload = {
           mediaId: input.mediaId,
           index: input.index ?? 0,
           article,
+          footerAppended,
         };
 
         if (!shouldExecuteRiskyAction(input)) {

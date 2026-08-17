@@ -62,6 +62,15 @@ export function getPublicBaseUrl() {
   return optionalString("PUBLIC_BASE_URL") ?? "https://weixin.koocuu.com";
 }
 
+/**
+ * Fixed follow-card/QR image (mmbiz.qpic.cn URL) appended to the end of every
+ * draft article body. Upload the image once as a WeChat inline article image
+ * and put the returned URL here.
+ */
+export function getWechatFooterImageUrl() {
+  return optionalString("WECHAT_FOOTER_IMAGE_URL");
+}
+
 export function isWechatPublishingEnabled() {
   return optionalString("WECHAT_ENABLE_PUBLISH") === "true";
 }

@@ -68,4 +68,24 @@ describe("renderWechatArticle markdown support", () => {
     });
     expect(warnings).toHaveLength(0);
   });
+
+  it("appends the configured footer image after the body", () => {
+    const { html, warnings } = renderWechatArticle({
+      title: "t",
+      markdown: "正文",
+      footerImageUrl: "https://mmbiz.qpic.cn/foo/0?wx_fmt=jpeg",
+    });
+    expect(html).toContain('src="https://mmbiz.qpic.cn/foo/0?wx_fmt=jpeg"');
+    expect(html.indexOf("正文")).toBeLessThan(html.indexOf("mmbiz.qpic.cn/foo"));
+    expect(warnings).toHaveLength(0);
+  });
+
+  it("warns when the footer image is not wechat-hosted", () => {
+    const { warnings } = renderWechatArticle({
+      title: "t",
+      markdown: "正文",
+      footerImageUrl: "https://example.com/card.png",
+    });
+    expect(warnings.some((w) => w.includes("footerImageUrl"))).toBe(true);
+  });
 });

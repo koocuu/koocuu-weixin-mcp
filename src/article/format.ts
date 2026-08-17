@@ -6,6 +6,8 @@ export type RenderArticleInput = {
   html?: string;
   style?: ArticleStyle;
   includeTitleInContent?: boolean;
+  /** Fixed image (e.g. follow card / QR) appended after the article body. */
+  footerImageUrl?: string;
 };
 
 const stylePresets: Record<ArticleStyle, { accent: string; text: string; muted: string }> = {
@@ -87,6 +89,19 @@ export function renderWechatArticle(input: RenderArticleInput) {
   const rawBody = input.html ?? renderMarkdown(input.markdown ?? "", style);
   const warnings = collectWarnings(rawBody);
   const body = sanitizeWechatHtml(rawBody);
+
+  let footer = "";
+  if (input.footerImageUrl) {
+    if (!/^https?:\/\/mmbiz\.qpic\.cn\//i.test(input.footerImageUrl)) {
+      warnings.push(
+        "footerImageUrl is not an mmbiz.qpic.cn URL; WeChat will strip it. Upload the footer image with wechat_upload_inline_image_from_url and configure the returned URL.",
+      );
+    }
+    footer = `<p style="margin:28px 0 0;text-align:center;"><img src="${escapeHtml(
+      input.footerImageUrl,
+    )}" alt="" style="max-width:100%;height:auto;" /></p>`;
+  }
+
   const title = input.includeTitleInContent
     ? `<h1 style="margin:0 0 20px;color:${preset.text};font-size:24px;line-height:1.35;font-weight:800;">${escapeHtml(
         input.title,
@@ -96,6 +111,7 @@ export function renderWechatArticle(input: RenderArticleInput) {
     `<section style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:${preset.text};font-size:16px;line-height:1.8;">`,
     title,
     body,
+    footer,
     "</section>",
   ]
     .filter(Boolean)
