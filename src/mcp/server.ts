@@ -41,7 +41,12 @@ export function createMcpServer() {
       description:
         "Full SOP for writing/publishing a WeChat article: render check, cover and inline image upload, draft creation, read-back verification, and confirmed publishing.",
       argsSchema: {
-        topic: z.string().min(1),
+        topic: z
+          .string()
+          .optional()
+          .describe(
+            "Optional. Leave empty to pick a topic from the topic library MCP first.",
+          ),
         audience: z.string().optional(),
         publish: z.boolean().optional(),
       },
@@ -53,7 +58,9 @@ export function createMcpServer() {
           content: {
             type: "text",
             text: [
-              `请围绕“${topic}”完成一篇微信公众号文章并走完发布流程。`,
+              topic
+                ? `请围绕“${topic}”完成一篇微信公众号文章并走完发布流程。`
+                : "请完成一篇微信公众号文章并走完发布流程。本次未指定主题：先调用选题相关的 MCP 工具（如 topic radar / 选题库）获取候选选题，结合近期热度和账号定位挑出最值得写的 1～3 个，附一句推荐理由让用户选定，再进入写作流程。",
               audience ? `目标读者：${audience}。` : undefined,
               "",
               "严格按以下 SOP 执行，不要跳步：",
