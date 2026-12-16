@@ -39,7 +39,7 @@ export function createMcpServer() {
     {
       title: "WeChat article workflow",
       description:
-        "Full SOP for writing/publishing a WeChat article: render check, cover and inline image upload, draft creation, read-back verification, and confirmed publishing.",
+        "Full SOP for writing a WeChat article into the draft box: render check, cover and inline image upload, draft creation and read-back verification. Publishing is done by the owner in the WeChat app.",
       argsSchema: {
         topic: z
           .string()
@@ -48,10 +48,9 @@ export function createMcpServer() {
             "Optional. Leave empty to pick a topic from the topic library MCP first.",
           ),
         audience: z.string().optional(),
-        publish: z.boolean().optional(),
       },
     },
-    ({ topic, audience, publish }) => ({
+    ({ topic, audience }) => ({
       messages: [
         {
           role: "user",
@@ -59,8 +58,8 @@ export function createMcpServer() {
             type: "text",
             text: [
               topic
-                ? `请围绕“${topic}”完成一篇微信公众号文章并走完发布流程。`
-                : "请完成一篇微信公众号文章并走完发布流程。本次未指定主题：先调用选题相关的 MCP 工具（如 topic radar / 选题库）获取候选选题，结合近期热度和账号定位挑出最值得写的 1～3 个，附一句推荐理由让用户选定，再进入写作流程。",
+                ? `请围绕“${topic}”完成一篇微信公众号文章并存进草稿箱。`
+                : "请完成一篇微信公众号文章并存进草稿箱。本次未指定主题：先调用选题相关的 MCP 工具（如 topic radar / 选题库）获取候选选题，结合近期热度和账号定位挑出最值得写的 1～3 个，附一句推荐理由让用户选定，再进入写作流程。",
               audience ? `目标读者：${audience}。` : undefined,
               "",
               "严格按以下 SOP 执行，不要跳步：",
@@ -80,13 +79,11 @@ export function createMcpServer() {
               "5. 建草稿：调用 wechat_create_article_draft（dryRun: false），记下 media_id；如仍有 renderWarnings，向用户如实汇报。",
               "6. 回读校验：调用 wechat_get_draft 确认标题、正文、图片域名无误。",
               "7. 汇报并等待用户确认（必须停在这里）：报告标题、摘要、草稿 media_id 和警告。",
-              publish
-                ? "8. 用户确认后发布：调用 wechat_publish_draft（confirm: true，dryRun: false），再用 wechat_get_publish_status 轮询直到成功或失败。若提示发布能力未开启，需在部署环境设置 WECHAT_ENABLE_PUBLISH=true，或让用户在公众号后台手动发布。"
-                : "8. 默认只创建草稿，不要发布或群发；用户明确说“发布”后才可调用发布工具（confirm: true，dryRun: false）。",
+              "8. 到此为止：只建草稿，不发表、不群发、不定时。发表由用户本人在公众号 App 里点（2025 年 7 月起个人号和未认证号已没有发表接口）。",
               "",
               "【错误处理】",
               "- 工具错误 JSON 里有微信 errcode/errmsg，先读懂再行动；同一失败最多重试 2 次。",
-              "- 40164 invalid ip：微信白名单缺 129.204.3.249，报告用户，不要自行重试。",
+              "- 40164 / 61004 invalid ip：请求不是从白名单里的 IP（ray-a1：168.110.0.195）发出的，报告用户，不要自行重试。",
             ]
               .filter((line) => line !== undefined)
               .join("\n"),

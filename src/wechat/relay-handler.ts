@@ -236,8 +236,8 @@ async function postWechatMultipart(input: {
 async function handleUpload(input: RelayUploadRequest) {
   if (!input.accessToken) {
     throw new WechatApiError(
-      "upload requires accessToken from the MCP entry (Vercel). Do not rely on SCF AppSecret.",
-      { hint: "Pass accessToken obtained via relay /cgi-bin/token." },
+      "upload requires accessToken from the MCP entry. The relay never uses its own AppSecret.",
+      { hint: "Pass the accessToken the MCP entry got from /cgi-bin/stable_token." },
       400,
     );
   }

@@ -123,27 +123,62 @@ export class WechatClient {
           .catch((error) => callback(error));
       },
     );
+    // The SDK's own getAccessToken calls the legacy GET /cgi-bin/token, which
+    // invalidates every other token for this AppID. Route it through the
+    // stable_token endpoint instead (same token for its whole lifetime).
+    const sdkWithToken = this.sdk as unknown as {
+      getAccessToken: (callback: (err: Error | null, token?: WechatStoredAccessToken) => void) => void;
+    };
+    sdkWithToken.getAccessToken = (callback) => {
+      this.refreshAccessToken(false)
+        .then((token) => callback(null, token))
+        .catch((error) => callback(error));
+    };
   }
 
-  private async fetchAccessTokenViaRelay(): Promise<WechatStoredAccessToken> {
-    const result = await relayHttp({
-      method: "GET",
-      path: "/cgi-bin/token",
-      query: {
-        grant_type: "client_credential",
-        appid: this.config.appId,
-        secret: this.config.appSecret,
-      },
+  /**
+   * POST /cgi-bin/stable_token. In normal mode WeChat returns the same token
+   * until it expires, so several instances can share one AppID without kicking
+   * each other out. force_refresh is limited (20/day, 30s apart): only used
+   * after WeChat rejects a cached token.
+   */
+  private async fetchStableToken(forceRefresh: boolean): Promise<WechatStoredAccessToken> {
+    const body = JSON.stringify({
+      grant_type: "client_credential",
+      appid: this.config.appId,
+      secret: this.config.appSecret,
+      force_refresh: forceRefresh,
     });
-    const data = result.body ? JSON.parse(result.body) : {};
-    if (result.status >= 400 || !data.access_token) {
+
+    let status: number;
+    let data: Record<string, unknown>;
+    if (this.useRelay) {
+      const result = await relayHttp({
+        method: "POST",
+        path: "/cgi-bin/stable_token",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+      status = result.status;
+      data = result.body ? JSON.parse(result.body) : {};
+    } else {
+      const response = await fetch(`${apiBaseUrl}/cgi-bin/stable_token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+      status = response.status;
+      const text = await response.text();
+      data = text ? JSON.parse(text) : {};
+    }
+
+    if (status >= 400 || !data.access_token) {
       throw new WechatApiError(
-        "Failed to fetch WeChat access_token via relay.",
+        "Failed to fetch WeChat access_token (stable_token).",
         data,
-        result.status,
+        status,
       );
     }
-    assertWechatOk(data, result.status);
     return {
       accessToken: String(data.access_token),
       expireTime:
@@ -151,26 +186,22 @@ export class WechatClient {
     };
   }
 
-  private async latestAccessToken() {
-    if (!this.useRelay) {
-      return toPromise<WechatStoredAccessToken>((callback) =>
-        this.sdk.getLatestToken(callback),
-      ).then((token) => token.accessToken);
-    }
+  private async refreshAccessToken(forceRefresh: boolean) {
+    const token = await this.fetchStableToken(forceRefresh);
+    const ttlSeconds = Math.max(60, Math.floor((token.expireTime - Date.now()) / 1000));
+    await getTokenStore().set(this.tokenKey, JSON.stringify(token), ttlSeconds);
+    return token;
+  }
 
-    const store = getTokenStore();
-    const cached = await store.get(this.tokenKey);
+  private async latestAccessToken() {
+    const cached = await getTokenStore().get(this.tokenKey);
     if (cached) {
       const parsed = JSON.parse(cached) as WechatStoredAccessToken;
       if (parsed.expireTime > Date.now() + 60_000) {
         return parsed.accessToken;
       }
     }
-
-    const token = await this.fetchAccessTokenViaRelay();
-    const ttlSeconds = Math.max(60, Math.floor((token.expireTime - Date.now()) / 1000));
-    await store.set(this.tokenKey, JSON.stringify(token), ttlSeconds);
-    return token.accessToken;
+    return (await this.refreshAccessToken(false)).accessToken;
   }
 
   private async url(path: string, query?: Record<string, QueryValue>) {
@@ -188,6 +219,34 @@ export class WechatClient {
   }
 
   private async json<T>(
+    path: string,
+    options: {
+      method?: "GET" | "POST";
+      query?: Record<string, QueryValue>;
+      body?: unknown;
+    } = {},
+  ): Promise<T> {
+    try {
+      return await this.jsonOnce<T>(path, options);
+    } catch (error) {
+      // Cached token rejected (reset elsewhere, AppSecret changed, …):
+      // force one fresh stable token and retry once.
+      const errcode =
+        error instanceof WechatApiError &&
+        error.details &&
+        typeof error.details === "object" &&
+        "errcode" in error.details
+          ? Number((error.details as { errcode: unknown }).errcode)
+          : undefined;
+      if (errcode === 40001 || errcode === 40014 || errcode === 42001) {
+        await this.refreshAccessToken(true);
+        return this.jsonOnce<T>(path, options);
+      }
+      throw error;
+    }
+  }
+
+  private async jsonOnce<T>(
     path: string,
     options: {
       method?: "GET" | "POST";
@@ -292,45 +351,6 @@ export class WechatClient {
     return this.json("/cgi-bin/draft/delete", {
       method: "POST",
       body: { media_id: mediaId },
-    });
-  }
-
-  publishDraft(mediaId: string) {
-    return this.json<{ publish_id: string }>("/cgi-bin/freepublish/submit", {
-      method: "POST",
-      body: { media_id: mediaId },
-    });
-  }
-
-  getPublishStatus(publishId: string) {
-    return this.json("/cgi-bin/freepublish/get", {
-      method: "POST",
-      body: { publish_id: publishId },
-    });
-  }
-
-  listPublishedArticles(input: {
-    offset: number;
-    count: number;
-    noContent?: 0 | 1;
-  }) {
-    return this.json("/cgi-bin/freepublish/batchget", {
-      method: "POST",
-      body: {
-        offset: input.offset,
-        count: input.count,
-        no_content: input.noContent ?? 0,
-      },
-    });
-  }
-
-  deletePublishedArticle(input: { articleId: string; index?: number }) {
-    return this.json("/cgi-bin/freepublish/delete", {
-      method: "POST",
-      body: {
-        article_id: input.articleId,
-        index: input.index,
-      },
     });
   }
 

@@ -1,5 +1,7 @@
 # 环境变量对照（唯一说明文档）
 
+> 2026-12-16 起微信白名单 IP 是 ray-a1 的 `168.110.0.195`，推荐整个 MCP 跑在 ray-a1，见 [ray-a1.md](ray-a1.md) 和下面「D. ray-a1」。A/B 两节是旧的 Vercel + 腾讯云 SCF 混合架构，中继暂时保留。
+
 本地 `.env` = **人看的清单 / 本地开发**，不是自动同步到云端。  
 云端以控制台为准：Vercel Project Env、GitHub `Production` secrets（部署进 SCF）。
 
@@ -25,7 +27,6 @@
 | `WECHAT_APP_SECRET` | 必须 | 换 token 用；错了会 40125 |
 | `WECHAT_TOKEN` | 必须 | 回调验签 |
 | `WECHAT_MESSAGE_MODE` | 建议 | `plain` |
-| `WECHAT_ENABLE_PUBLISH` | 建议 | `false` |
 | `WECHAT_FOOTER_IMAGE_URL` | 可选 | 文末固定关注卡片图（mmbiz.qpic.cn URL），配置后建草稿自动追加 |
 | `WECHAT_RELAY_URL` | 必须 | `https://1302249545-lgmt20iu8p.ap-guangzhou.tencentscf.com` |
 | `WECHAT_RELAY_SECRET` | 必须 | **建议 = MCP_BEARER_TOKEN** |
@@ -50,6 +51,22 @@ GitHub `Settings → Environments → Production` secrets 决定下次 SCF 部�
 
 与 Vercel 对齐即可；可多一行注释掉的 `WECHAT_RELAY_URL` 供本地测混合。  
 **不要**写两个 `PUBLIC_BASE_URL`（后者会覆盖前者）。
+
+### D. ray-a1（当前推荐，`~/.config/koocuu-weixin-mcp/env`，权限 600）
+
+| 变量 | 要不要 | 说明 |
+| --- | --- | --- |
+| `PUBLIC_BASE_URL` | 必须 | `https://weixin.koocuu.com` |
+| `MCP_BEARER_TOKEN` | 必须 | 与之前相同即可 |
+| `WECHAT_APP_ID` / `WECHAT_APP_SECRET` | 必须 | |
+| `WECHAT_TOKEN` | 必须 | 回调验签 |
+| `WECHAT_MESSAGE_MODE` | 建议 | `plain` |
+| `WECHAT_FOOTER_IMAGE_URL` | 可选 | |
+| `WECHAT_RELAY_SECRET` | 可选 | 只在 B 方案（ray-a1 给 Vercel 当中继）时需要 |
+| `WECHAT_RELAY_URL` | **不要设** | 直接从 ray-a1 出去 |
+| `UPSTASH_REDIS_REST_*` | 可选 | 单机常驻，内存缓存就够 |
+
+令牌走 `/cgi-bin/stable_token`：有效期内重复取拿到的是同一个，不会把别处的令牌挤掉。
 
 ## 最小同步口诀
 

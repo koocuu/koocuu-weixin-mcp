@@ -71,18 +71,16 @@ export function getWechatFooterImageUrl() {
   return optionalString("WECHAT_FOOTER_IMAGE_URL");
 }
 
-export function isWechatPublishingEnabled() {
-  return optionalString("WECHAT_ENABLE_PUBLISH") === "true";
-}
-
-/** Shared secret that authenticates Vercel → SCF WeChat relay calls. */
+/** Shared secret that authenticates MCP entry → WeChat relay calls. */
 export function getWechatRelaySecret() {
   return optionalString("WECHAT_RELAY_SECRET") ?? optionalString("MCP_BEARER_TOKEN");
 }
 
 /**
- * When set on the MCP entry (Vercel), all WeChat API traffic is forwarded to
- * this SCF relay so WeChat sees the fixed Guangzhou egress IP.
+ * Optional. When set, all WeChat API traffic is forwarded to this relay (the
+ * same app's /api/wechat-relay route) so WeChat sees the relay's egress IP.
+ * Leave unset when the MCP itself runs on ray-a1 (168.110.0.195, the IP on
+ * the WeChat API whitelist): requests then go straight to WeChat.
  */
 export function getWechatRelayConfig() {
   const url = optionalString("WECHAT_RELAY_URL");

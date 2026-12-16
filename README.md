@@ -35,8 +35,7 @@ the connection.
 - Read and replace custom menus.
 - Create QR code tickets.
 - Detect the server outbound IP for WeChat API IP whitelist troubleshooting.
-- Publish drafts through WeChat freepublish APIs when explicitly enabled.
-- Check publish status and list/delete published articles.
+- No publishing: since July 2025 personal and uncertified accounts cannot call the freepublish APIs. The owner publishes in the WeChat app.
 - Handle the basic WeChat callback verification flow and optional plain text auto-reply.
 
 The server is designed for a single owner account. OAuth is only used to let MCP
@@ -45,14 +44,15 @@ multi-user account system.
 
 ## Safety Model
 
-Publishing and deletion are high-risk operations.
+Deletion and menu changes are high-risk operations. There is no publishing tool.
 
 - Risky tools default to `dryRun: true`.
 - Risky tools require `confirm: true` and `dryRun: false` to execute.
-- Publishing tools are additionally disabled unless `WECHAT_ENABLE_PUBLISH=true`.
-- There are no mass-send tools in the default MCP surface.
+- There are no publish, mass-send, scheduled-send, published-article or statistics tools.
 
-For fully automated publishing, configure the deployment with `WECHAT_ENABLE_PUBLISH=true`, then make the scheduled AI task explicitly pass `confirm: true` and `dryRun: false` only after it has created and reviewed the draft payload.
+## Deployment
+
+The WeChat API IP whitelist holds ray-a1 (`168.110.0.195`). Access tokens come from `POST /cgi-bin/stable_token`, which only works from a whitelisted IP, so WeChat calls must leave from ray-a1: run this app there (see `docs/ray-a1.md`), or keep another entry and point `WECHAT_RELAY_URL` at a relay running on ray-a1.
 
 ## Environment Variables
 
@@ -80,7 +80,6 @@ Optional:
 WECHAT_MESSAGE_MODE=plain
 WECHAT_ENCODING_AES_KEY=
 WECHAT_AUTO_REPLY_TEXT=
-WECHAT_ENABLE_PUBLISH=false
 ```
 
 Use Upstash Redis on Vercel if you want access tokens to survive serverless cold starts. Without Redis, the server falls back to an in-memory token store.
@@ -93,8 +92,7 @@ Use Upstash Redis on Vercel if you want access tokens to survive serverless cold
 4. Upload inline images before placing them in article HTML.
 5. Create a draft with `wechat_create_article_draft`.
 6. Read the draft back with `wechat_get_draft` for a final sanity check.
-7. Publish with `wechat_publish_draft` only when publishing is enabled and the automation intentionally passes `confirm: true` and `dryRun: false`.
-8. Poll `wechat_get_publish_status` until WeChat reports success or failure.
+7. Stop there. The owner publishes the draft in the WeChat app.
 
 ## Local Development
 

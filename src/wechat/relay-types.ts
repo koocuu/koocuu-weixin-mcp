@@ -20,7 +20,7 @@ export type RelayUploadRequest = {
    */
   mediaBase64?: string;
   contentType?: string;
-  /** Access token from MCP entry (Vercel); required so SCF need not use local AppSecret. */
+  /** Access token from the MCP entry; the relay never uses its own AppSecret. */
   accessToken: string;
   filename?: string;
   type?: "image" | "thumb" | "voice" | "video";

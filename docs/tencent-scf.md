@@ -1,5 +1,7 @@
 # Tencent SCF deployment
 
+> **旧方案，暂时保留。** 2026-12-16 起微信 API 白名单换成 ray-a1 的 `168.110.0.195`，部署见 [ray-a1.md](ray-a1.md)。SCF 中继等 ray-a1 跑通后再决定删不删；下文的 `129.204.3.249` 是 SCF 的出口，已不是当前白名单 IP。
+
 Production runs as an SCF WebServer image function in `ap-guangzhou`.
 Personal TCR images are only available in mainland regions, so Hong Kong SCF
 cannot pull them. Public traffic still enters through Cloudflare Worker at
@@ -71,4 +73,3 @@ Do not point `weixin` at the SCF hostname with Cloudflare Full SSL; that causes
 3. Claude connector URL: `https://koocuu-weixin.vercel.app/api/mcp`.
 4. `wechat_get_outbound_ip` should return the SCF fixed EIP.
 5. Verify WeChat callback `https://weixin.koocuu.com/api/wechat/callback`.
-6. Keep `WECHAT_ENABLE_PUBLISH=false` until draft/publish tools are dry-run tested.
