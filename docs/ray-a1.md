@@ -30,19 +30,24 @@ Claude ─▶ Vercel（MCP）──WECHAT_RELAY_URL──▶ ray-a1 /api/wechat-
 
 ## A 的步骤（在 ray-a1 上）
 
+一条命令（会问 AppID、AppSecret 和 MCP 口令，Secret 和口令输入时不显示）：
+
 ```bash
-git clone https://github.com/koocuu/koocuu-weixin-mcp ~/koocuu-weixin-mcp   # 已有就 git pull
-cd ~/koocuu-weixin-mcp
-docker build -t koocuu-weixin-mcp .
+cd ~ && (git clone https://github.com/koocuu/koocuu-weixin-mcp 2>/dev/null || git -C koocuu-weixin-mcp pull --ff-only) && bash ~/koocuu-weixin-mcp/scripts/ray-a1-install.sh --caddy
+```
 
-mkdir -p ~/.config/koocuu-weixin-mcp && chmod 700 ~/.config/koocuu-weixin-mcp
-# 按 docs/ENV.md「ray-a1」一节写 env 文件，然后：
-chmod 600 ~/.config/koocuu-weixin-mcp/env
+脚本做的事：拉代码 → 查出口 IP 是不是 `168.110.0.195` → 把密钥写进 `~/.config/koocuu-weixin-mcp/env`（600，以前跑过 ai-yuangong 的 `wechat.env` 会直接复用 AppID/Secret）→ 构建镜像 → 起容器（只听 `127.0.0.1:9000`，开机自启）→ 自测换令牌、读一条草稿 → 带 `--caddy` 时追加下面的 Caddy 站点并校验、重载，失败自动还原。重跑不会重复提问；`--reset` 重新问一遍。不带 `--caddy` 就只起容器，Caddy 交给运维。
 
+手动做法（等价）：
+
+```bash
+docker build -t koocuu-weixin-mcp ~/koocuu-weixin-mcp
 docker run -d --name koocuu-weixin-mcp --restart unless-stopped \
   --env-file ~/.config/koocuu-weixin-mcp/env \
   -p 127.0.0.1:9000:9000 koocuu-weixin-mcp
 ```
+
+还要把 `weixin.koocuu.com` 在 Cloudflare 改成 A 记录 `168.110.0.195`（灰云），Caddy 才能签证书。
 
 Caddy 站点（改 Caddy 归服务器运维）：
 
