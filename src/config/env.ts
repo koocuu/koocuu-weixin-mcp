@@ -29,6 +29,24 @@ export function getMcpConfig() {
   };
 }
 
+/**
+ * GitHub sign-in for the Claude connector's authorize page. When both values
+ * are set, /authorize sends the owner to GitHub instead of asking for
+ * MCP_BEARER_TOKEN. Only GITHUB_ALLOWED_USER_ID (default: koocuu) gets in.
+ */
+export function getGithubOAuthConfig() {
+  const clientId = optionalString("GITHUB_OAUTH_CLIENT_ID");
+  const clientSecret = optionalString("GITHUB_OAUTH_CLIENT_SECRET");
+  if (!clientId || !clientSecret) {
+    return undefined;
+  }
+  const allowed = Number(optionalString("GITHUB_ALLOWED_USER_ID") ?? "68145231");
+  if (!Number.isSafeInteger(allowed) || allowed <= 0) {
+    throw new Error("GITHUB_ALLOWED_USER_ID must be a numeric GitHub user id.");
+  }
+  return { clientId, clientSecret, allowedUserId: allowed };
+}
+
 export function getWechatApiConfig() {
   return {
     appId: requiredString("WECHAT_APP_ID"),

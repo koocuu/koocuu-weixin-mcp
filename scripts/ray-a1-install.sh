@@ -3,6 +3,7 @@
 #   bash scripts/ray-a1-install.sh              建镜像、问一次密钥、起容器、自检
 #   bash scripts/ray-a1-install.sh --caddy      另外把 weixin.koocuu.com 加进 Caddy 并重载（会先备份、先校验）
 #   bash scripts/ray-a1-install.sh --reset      重新输入密钥
+#   bash scripts/ray-a1-install.sh --github     只重新填 GitHub 登录（OAuth App 的 Client ID / secret）
 # 可重复执行：再跑一次就是更新到最新代码并重启容器。
 # 不改代理、Clash、Magpie；密钥只存在 ~/.config/koocuu-weixin-mcp/env（权限 600），不打印到屏幕。
 set -euo pipefail
@@ -16,10 +17,12 @@ CONF_DIR="$HOME/.config/$NAME"
 ENV_FILE="$CONF_DIR/env"
 WITH_CADDY=0
 RESET=0
+ASK_GITHUB=0
 for arg in "$@"; do
   case "$arg" in
     --caddy) WITH_CADDY=1 ;;
     --reset) RESET=1 ;;
+    --github) ASK_GITHUB=1 ;;
     *) echo "不认识的参数 $arg" >&2; exit 1 ;;
   esac
 done
@@ -70,16 +73,25 @@ if [[ -f "$YG" && -z "$(env_get WECHAT_APP_ID)" && $RESET -eq 0 ]]; then
   fi
   unset YG_ID YG_SECRET
 fi
-if ! grep -q '^WECHAT_APP_ID=' "$ENV_FILE.new"; then
+if ! grep -q '^WECHAT_APP_ID=' "$ENV_FILE.new" && [[ -z "$(env_get WECHAT_APP_ID)" || -z "$(env_get WECHAT_APP_SECRET)" || $RESET -eq 1 ]]; then
   echo "AppID / AppSecret：旧 Vercel 项目 $NAME 的环境变量里有；或在微信开发者平台该账号页查看 AppID、重置 AppSecret。"
   ask WECHAT_APP_ID "AppID（wx 开头）"
   ask WECHAT_APP_SECRET "AppSecret（输入时不显示）" secret
 fi
-if [[ -z "$(env_get MCP_BEARER_TOKEN)" || $RESET -eq 1 ]]; then
-  echo "MCP_BEARER_TOKEN 是 Claude 连接器授权页要粘贴的口令。可以填旧 Vercel 里的那个；直接回车就新生成一个。"
-  BEARER=""; read -r -s -p "MCP_BEARER_TOKEN（输入时不显示，回车=新生成）: " BEARER || true; echo
-  if [[ -z "$BEARER" ]]; then BEARER="$(openssl rand -hex 24)"; NEW_BEARER=1; fi
-  printf 'MCP_BEARER_TOKEN=%s\n' "$BEARER" >> "$ENV_FILE.new"
+# MCP_BEARER_TOKEN 只给服务器自己用（签授权码、做访问令牌），不用人记，没有就生成
+if [[ -z "$(env_get MCP_BEARER_TOKEN)" ]]; then
+  printf 'MCP_BEARER_TOKEN=%s\n' "$(openssl rand -hex 24)" >> "$ENV_FILE.new"
+fi
+if ! has_key GITHUB_OAUTH_CLIENT_ID || [[ $RESET -eq 1 || $ASK_GITHUB -eq 1 ]]; then
+  echo "连接器用 GitHub 登录：在 https://github.com/settings/applications/new 新建一个 OAuth App，"
+  echo "  Application name: Koocuu Weixin MCP"
+  echo "  Homepage URL: https://$DOMAIN"
+  echo "  Authorization callback URL: https://$DOMAIN/api/auth/github/callback"
+  echo "建好后把 Client ID 和新生成的 Client secret 填下面。两个都留空就还用口令页。"
+  GH_ID=""; read -r -p "GitHub Client ID: " GH_ID || true
+  GH_SECRET=""; read -r -s -p "GitHub Client secret（输入时不显示）: " GH_SECRET || true; echo
+  printf 'GITHUB_OAUTH_CLIENT_ID=%s\nGITHUB_OAUTH_CLIENT_SECRET=%s\n' "$GH_ID" "$GH_SECRET" >> "$ENV_FILE.new"
+  unset GH_ID GH_SECRET
 fi
 if ! has_key WECHAT_TOKEN || [[ $RESET -eq 1 ]]; then
   echo "WECHAT_TOKEN 是公众号后台「服务器配置」里的令牌，只有用消息回调才需要，没有就直接回车。"
@@ -140,6 +152,12 @@ else
   echo "读草稿箱成功"; WECHAT_OK=1
 fi
 
+LOGIN_TO="$(curl -s -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:$PORT/authorize?response_type=code&client_id=selftest&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback" || true)"
+case "$LOGIN_TO" in
+  https://github.com/login/oauth/authorize*) echo "授权页会跳到 GitHub 登录" ;;
+  *) echo "授权页是口令页（没配 GitHub 登录）" ;;
+esac
+
 if (( WITH_CADDY == 1 )); then
   say "7. Caddy：加 $DOMAIN"
   CADDYFILE="${CADDYFILE:-/etc/caddy/Caddyfile}"
@@ -161,8 +179,10 @@ fi
 
 say "结果"
 echo "WEIXIN_MCP_LOCAL=ok  WECHAT=$([[ $WECHAT_OK == 1 ]] && echo ok || echo failed)  IP=${SEEN_IP:-unknown}"
-if [[ "${NEW_BEARER:-0}" == 1 ]]; then
-  echo "新生成了 MCP_BEARER_TOKEN。Claude 连接器重新授权时要粘贴它，用这条命令看：grep MCP_BEARER_TOKEN $ENV_FILE"
+if [[ -n "$(env_get GITHUB_OAUTH_CLIENT_ID)" && -n "$(env_get GITHUB_OAUTH_CLIENT_SECRET)" ]]; then
+  echo "连接器登录：GitHub（只放行 koocuu 这个账号）。在 Claude 里重新连接公众号连接器，会跳到 GitHub 点一下授权。"
+else
+  echo "连接器登录：口令页。要改成 GitHub 登录，重跑：bash $REPO/scripts/ray-a1-install.sh --github"
 fi
 cat <<EOF
 还差（如果还没做）：

@@ -30,13 +30,15 @@ Claude ─▶ Vercel（MCP）──WECHAT_RELAY_URL──▶ ray-a1 /api/wechat-
 
 ## A 的步骤（在 ray-a1 上）
 
-一条命令（会问 AppID、AppSecret 和 MCP 口令，Secret 和口令输入时不显示）：
+一条命令（第一次会问 AppID、AppSecret，以及 GitHub 登录用的 OAuth App 的 Client ID / secret；secret 输入时不显示）：
 
 ```bash
 cd ~ && (git clone https://github.com/koocuu/koocuu-weixin-mcp 2>/dev/null || git -C koocuu-weixin-mcp pull --ff-only) && bash ~/koocuu-weixin-mcp/scripts/ray-a1-install.sh --caddy
 ```
 
-脚本做的事：拉代码 → 查出口 IP 是不是 `168.110.0.195` → 把密钥写进 `~/.config/koocuu-weixin-mcp/env`（600，以前跑过 ai-yuangong 的 `wechat.env` 会直接复用 AppID/Secret）→ 构建镜像 → 起容器（只听 `127.0.0.1:9000`，开机自启）→ 自测换令牌、读一条草稿 → 带 `--caddy` 时追加下面的 Caddy 站点并校验、重载，失败自动还原。重跑不会重复提问；`--reset` 重新问一遍。不带 `--caddy` 就只起容器，Caddy 交给运维。
+脚本做的事：拉代码 → 查出口 IP 是不是 `168.110.0.195` → 把密钥写进 `~/.config/koocuu-weixin-mcp/env`（600，以前跑过 ai-yuangong 的 `wechat.env` 会直接复用 AppID/Secret）→ 构建镜像 → 起容器（只听 `127.0.0.1:9000`，开机自启）→ 自测换令牌、读一条草稿 → 带 `--caddy` 时追加下面的 Caddy 站点并校验、重载，失败自动还原。重跑不会重复提问；`--reset` 全部重问，`--github` 只重填 GitHub 登录。不带 `--caddy` 就只起容器，Caddy 交给运维。
+
+GitHub 登录：先在 https://github.com/settings/applications/new 建一个 OAuth App，回调地址填 `https://weixin.koocuu.com/api/auth/github/callback`。配好后 Claude 连接器的授权页会跳到 GitHub，只放行 koocuu 这个账号，不用再粘口令。
 
 手动做法（等价）：
 

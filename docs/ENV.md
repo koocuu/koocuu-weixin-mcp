@@ -57,7 +57,9 @@ GitHub `Settings → Environments → Production` secrets 决定下次 SCF 部�
 | 变量 | 要不要 | 说明 |
 | --- | --- | --- |
 | `PUBLIC_BASE_URL` | 必须 | `https://weixin.koocuu.com` |
-| `MCP_BEARER_TOKEN` | 必须 | 与之前相同即可 |
+| `MCP_BEARER_TOKEN` | 必须 | 服务器自己用（签授权码、当访问令牌），安装脚本自动生成，不用人记 |
+| `GITHUB_OAUTH_CLIENT_ID` / `GITHUB_OAUTH_CLIENT_SECRET` | 建议 | 配了以后连接器授权走 GitHub 登录；回调地址 `https://weixin.koocuu.com/api/auth/github/callback`。不配就还是口令页 |
+| `GITHUB_ALLOWED_USER_ID` | 可选 | 放行的 GitHub 账号数字 id，默认 `68145231`（koocuu） |
 | `WECHAT_APP_ID` / `WECHAT_APP_SECRET` | 必须 | |
 | `WECHAT_TOKEN` | 必须 | 回调验签 |
 | `WECHAT_MESSAGE_MODE` | 建议 | `plain` |

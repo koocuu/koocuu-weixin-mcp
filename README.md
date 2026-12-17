@@ -24,8 +24,10 @@ Default public URLs:
 - Health check: `https://weixin.koocuu.com/api/health`
 
 Claude custom connectors should use the MCP endpoint above. The connector will
-open the OAuth authorization page once; paste `MCP_BEARER_TOKEN` there to approve
-the connection.
+open the OAuth authorization page once. With `GITHUB_OAUTH_CLIENT_ID` and
+`GITHUB_OAUTH_CLIENT_SECRET` set, that page sends you to GitHub and only the
+owner's GitHub account (`GITHUB_ALLOWED_USER_ID`, default koocuu) gets through;
+otherwise it asks for `MCP_BEARER_TOKEN`.
 
 ## What It Can Do
 

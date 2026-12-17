@@ -6,7 +6,13 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 
-import { getMcpConfig, getPublicBaseUrl } from "@/src/config/env";
+import {
+  beginGithubLogin,
+  clearGithubStateCookie,
+  readGithubState,
+  verifyGithubOwner,
+} from "@/src/auth/github";
+import { getGithubOAuthConfig, getMcpConfig, getPublicBaseUrl } from "@/src/config/env";
 import {
   hashForLog,
   requestSnapshot,
@@ -385,44 +391,53 @@ export async function handleOAuthAuthorizeGet(request: Request) {
     hasCodeChallenge: url.searchParams.has("code_challenge"),
     codeChallengeMethod: url.searchParams.get("code_challenge_method") ?? undefined,
   });
+  if (getGithubOAuthConfig()) {
+    const checked = await validateAuthorizeParams(readAuthorizeParams(url.searchParams));
+    if (!checked.ok) {
+      return checked.response;
+    }
+    return beginGithubLogin(checked.params);
+  }
   return renderAuthorizeForm(url.searchParams);
 }
 
-export async function handleOAuthAuthorizePost(request: Request) {
-  const form = await request.formData();
-  const secret = String(form.get("secret") ?? "");
-  const { bearerToken } = getMcpConfig();
-  const clientId = String(form.get("client_id") ?? "");
-  let redirectUri = String(form.get("redirect_uri") ?? "");
-  const state = form.get("state");
-  const codeChallenge = form.get("code_challenge");
-  const codeChallengeMethod = String(form.get("code_challenge_method") ?? "S256");
-  const resource = form.get("resource");
-  const scope = form.get("scope");
+export type AuthorizeParams = {
+  clientId: string;
+  redirectUri: string;
+  state?: string;
+  codeChallenge?: string;
+  codeChallengeMethod: string;
+  resource?: string;
+  scope?: string;
+};
 
-  writeOAuthDebugLog("authorize_post_request", {
-    ...requestSnapshot(request),
-    clientIdHash: hashForLog(clientId),
-    redirectUri,
-    responseType: String(form.get("response_type") ?? ""),
-    scope: scope ? String(scope) : undefined,
-    resource: resource ? String(resource) : undefined,
-    hasState: Boolean(state),
-    hasCodeChallenge: Boolean(codeChallenge),
-    codeChallengeMethod,
-    secretMatches: safeEqual(secret, bearerToken),
-  });
+function formString(form: FormData | URLSearchParams, key: string) {
+  const value = form.get(key);
+  return value === null || value === undefined || value === "" ? undefined : String(value);
+}
 
-  if (!safeEqual(secret, bearerToken)) {
-    writeOAuthDebugLog("authorize_post_response", {
-      status: 403,
-      reason: "invalid_owner_token",
-      clientIdHash: hashForLog(clientId),
-      redirectUri,
-    });
-    return authorizationError("Invalid MCP bearer token.", 403);
-  }
+export function readAuthorizeParams(form: FormData | URLSearchParams): AuthorizeParams {
+  return {
+    clientId: formString(form, "client_id") ?? "",
+    redirectUri: formString(form, "redirect_uri") ?? "",
+    state: formString(form, "state"),
+    codeChallenge: formString(form, "code_challenge"),
+    codeChallengeMethod: formString(form, "code_challenge_method") ?? "S256",
+    resource: formString(form, "resource"),
+    scope: formString(form, "scope"),
+  };
+}
 
+/**
+ * Checks the client, redirect_uri and PKCE method before the owner is asked to
+ * sign in, so a bad request never reaches GitHub and never redirects anywhere
+ * that wasn't registered. Returns the params with redirect_uri filled in.
+ */
+export async function validateAuthorizeParams(
+  params: AuthorizeParams,
+): Promise<{ ok: true; params: AuthorizeParams } | { ok: false; response: Response }> {
+  const { clientId } = params;
+  let { redirectUri } = params;
   const client = await getClient(clientId);
   if (!client && !isAllowedFallbackRedirectUri(redirectUri)) {
     writeOAuthDebugLog("authorize_post_response", {
@@ -431,7 +446,7 @@ export async function handleOAuthAuthorizePost(request: Request) {
       clientIdHash: hashForLog(clientId),
       redirectUri,
     });
-    return authorizationError("Unknown OAuth client.", 400);
+    return { ok: false, response: authorizationError("Unknown OAuth client.", 400) };
   }
 
   if (!redirectUri && client?.redirect_uris.length === 1) {
@@ -446,29 +461,44 @@ export async function handleOAuthAuthorizePost(request: Request) {
       redirectUri,
       registeredRedirectUris: client.redirect_uris,
     });
-    return authorizationError("Unregistered redirect_uri.", 400);
+    return { ok: false, response: authorizationError("Unregistered redirect_uri.", 400) };
   }
 
-  // Only carry the scope the client actually asked for. Granting an
-  // unrequested scope makes strict clients (e.g. the MCP Python SDK behind
-  // claude.ai) reject the token as "unauthorized scopes" after exchange.
-  if (codeChallenge && !["S256", "plain"].includes(codeChallengeMethod)) {
+  if (params.codeChallenge && !["S256", "plain"].includes(params.codeChallengeMethod)) {
     writeOAuthDebugLog("authorize_post_response", {
       status: 400,
       reason: "unsupported_code_challenge_method",
       clientIdHash: hashForLog(clientId),
-      codeChallengeMethod,
+      codeChallengeMethod: params.codeChallengeMethod,
     });
-    return authorizationError("Unsupported code_challenge_method.", 400);
+    return {
+      ok: false,
+      response: authorizationError("Unsupported code_challenge_method.", 400),
+    };
   }
 
+  return { ok: true, params: { ...params, redirectUri } };
+}
+
+/** Issues the authorization code once the owner has been verified. */
+export async function completeAuthorization(params: AuthorizeParams) {
+  const checked = await validateAuthorizeParams(params);
+  if (!checked.ok) {
+    return checked.response;
+  }
+  const { clientId, redirectUri, state, codeChallenge, codeChallengeMethod, resource, scope } =
+    checked.params;
+
+  // Only carry the scope the client actually asked for. Granting an
+  // unrequested scope makes strict clients (e.g. the MCP Python SDK behind
+  // claude.ai) reject the token as "unauthorized scopes" after exchange.
   const code = createAuthorizationCode({
     clientId,
     redirectUri,
-    codeChallenge: codeChallenge ? String(codeChallenge) : undefined,
+    codeChallenge,
     codeChallengeMethod: codeChallenge ? codeChallengeMethod : undefined,
-    resource: resource ? String(resource) : undefined,
-    scope: scope ? String(scope) : undefined,
+    resource,
+    scope,
   });
 
   const redirect = new URL(redirectUri);
@@ -476,7 +506,7 @@ export async function handleOAuthAuthorizePost(request: Request) {
   // RFC 9207: authorization response must include iss matching AS metadata.
   redirect.searchParams.set("iss", baseUrl());
   if (state) {
-    redirect.searchParams.set("state", String(state));
+    redirect.searchParams.set("state", state);
   }
 
   writeOAuthDebugLog("authorize_post_response", {
@@ -488,6 +518,85 @@ export async function handleOAuthAuthorizePost(request: Request) {
   });
 
   return Response.redirect(redirect, 302);
+}
+
+export async function handleOAuthAuthorizePost(request: Request) {
+  const form = await request.formData();
+  const secret = String(form.get("secret") ?? "");
+  const { bearerToken } = getMcpConfig();
+  const params = readAuthorizeParams(form);
+
+  writeOAuthDebugLog("authorize_post_request", {
+    ...requestSnapshot(request),
+    clientIdHash: hashForLog(params.clientId),
+    redirectUri: params.redirectUri,
+    responseType: String(form.get("response_type") ?? ""),
+    scope: params.scope,
+    resource: params.resource,
+    hasState: Boolean(params.state),
+    hasCodeChallenge: Boolean(params.codeChallenge),
+    codeChallengeMethod: params.codeChallengeMethod,
+    secretMatches: safeEqual(secret, bearerToken),
+  });
+
+  if (!safeEqual(secret, bearerToken)) {
+    writeOAuthDebugLog("authorize_post_response", {
+      status: 403,
+      reason: "invalid_owner_token",
+      clientIdHash: hashForLog(params.clientId),
+      redirectUri: params.redirectUri,
+    });
+    return authorizationError("Invalid MCP bearer token.", 403);
+  }
+
+  return completeAuthorization(params);
+}
+
+const githubErrorText: Record<string, [number, string]> = {
+  not_owner: [403, "这个 GitHub 账号没有权限连接公众号 MCP。"],
+  access_denied: [400, "已在 GitHub 取消授权。回到 Claude 重新连接即可。"],
+  github_not_configured: [500, "服务器没配 GitHub 登录。"],
+  github_unavailable: [502, "暂时连不上 GitHub，稍后在 Claude 里重新连接。"],
+  invalid_state: [400, "登录已过期或不完整，回到 Claude 重新连接。"],
+  invalid_code: [400, "GitHub 登录没有完成，回到 Claude 重新连接。"],
+};
+
+/** GitHub sends the owner back here; on success Claude gets its authorization code. */
+export async function handleGithubCallback(request: Request, fetchImpl: typeof fetch = fetch) {
+  const query = new URL(request.url).searchParams;
+  let response: Response;
+  try {
+    for (const parameter of ["state", "code", "iss", "error"]) {
+      if (query.getAll(parameter).length > 1) {
+        throw new Error("invalid_state");
+      }
+    }
+    const issuer = query.get("iss");
+    if (issuer !== null && issuer !== "https://github.com/login/oauth") {
+      throw new Error("invalid_state");
+    }
+    const state = readGithubState(request.headers.get("cookie"), query.get("state"));
+    if (query.has("error")) {
+      throw new Error("access_denied");
+    }
+    await verifyGithubOwner(query.get("code") ?? "", state.verifier, fetchImpl);
+    writeOAuthDebugLog("github_login_ok", {
+      clientIdHash: hashForLog(state.params.clientId),
+    });
+    response = await completeAuthorization(state.params);
+  } catch (error) {
+    const reason =
+      error instanceof Error && error.message in githubErrorText ? error.message : "invalid_state";
+    writeOAuthDebugLog("github_login_failed", { reason });
+    const [status, text] = githubErrorText[reason];
+    response = authorizationError(text, status);
+  }
+
+  const headers = new Headers(response.headers);
+  headers.append("Set-Cookie", clearGithubStateCookie());
+  headers.set("Cache-Control", "no-store");
+  headers.set("Referrer-Policy", "no-referrer");
+  return new Response(response.body, { status: response.status, headers });
 }
 
 async function readTokenParams(request: Request) {
